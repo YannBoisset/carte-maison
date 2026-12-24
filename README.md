@@ -1,1 +1,39 @@
-# carte-maison
+# Carte de la maison
+
+Un petit site pour recevoir chez soi : les invités scannent un QR code et consultent la carte des cocktails, des plats et de la cave, laissent un avis (avec une dégustation guidée et une photo), proposent des morceaux pour la playlist et trouvent le Wi-Fi. L'hôte range ses fiches, choisit ce qui est à la carte ce soir, garde ses sélections de soirée et sa liste de courses.
+
+Le site est servi par GitHub Pages. Son contenu vit dans une base Firebase (Firestore) : **ce dépôt ne contient que le code**, jamais la carte, le Wi-Fi, les avis ni les photos.
+
+## Qui voit quoi
+
+- **Tout le monde** peut ouvrir le site, et n'y voit qu'une question secrète.
+- **Les invités** qui donnent la bonne réponse (ou qui scannent le QR code affiché chez l'hôte) voient la carte, le Wi-Fi, les avis, les photos et les morceaux. La réponse sert à calculer la clé sous laquelle la carte est rangée dans la base : sans elle, la base ne donne rien.
+- **L'hôte** se connecte avec son compte Google. Les règles de la base (`firestore.rules`) ne laissent que ce compte modifier la carte et lire ses notes personnelles (préparations, prix, lieux d'achat, stock).
+
+La question secrète est une porte, pas un coffre-fort : une réponse trop facile à deviner peut être trouvée par essais. L'hôte peut la changer à tout moment dans Réglages ; les téléphones déjà entrés doivent alors répondre de nouveau.
+
+## Les fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `index.html`, `app.css` | La page et son habillage |
+| `app.js` | Toute la logique et l'interface |
+| `backend-firebase.js` | Le seul fichier qui parle à Firebase |
+| `main.js` | Le démarrage : relie la page à sa base |
+| `config.js` | La configuration Firebase du projet (ce n'est pas un secret) |
+| `firestore.rules` | Les règles de sécurité à coller dans la console Firebase |
+
+## Mise en route
+
+1. **Firebase** : créer un projet, y créer une base Firestore (édition Standard, mode production), activer la connexion Google (Authentication, Sign-in method) et ajouter l'adresse du site aux domaines autorisés (Authentication, Settings, Authorized domains).
+2. **Configuration** : enregistrer une application Web dans le projet et recopier son bloc `firebaseConfig` dans `config.js`.
+3. **Règles** : coller le contenu de `firestore.rules` dans Firestore Database, onglet Règles, après avoir remplacé `ADRESSE_GOOGLE_DE_L_HOTE` par l'adresse Google de l'hôte, puis publier.
+4. **GitHub Pages** : Settings, Pages, « Deploy from a branch », branche `main`, dossier racine.
+5. **Première ouverture** : ouvrir le site, toucher « Espace hôte », se connecter avec le compte Google de l'hôte, choisir la question et sa réponse. Le QR code à afficher se trouve ensuite dans Réglages.
+
+## Ce que le site appelle à l'extérieur
+
+- Firebase (base de données et connexion Google de l'hôte) ;
+- Google Fonts, pour les caractères ;
+- cdnjs, pour le générateur de QR codes (chargé seulement quand un QR code s'affiche) ;
+- le service de recherche d'Apple (`itunes.apple.com`), quand un invité cherche un morceau : le texte tapé part chez Apple, rien d'autre.

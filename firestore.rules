@@ -1,0 +1,113 @@
+rules_version = '2';
+
+// Règles de la base de la « Carte de la maison ».
+// À coller dans la console Firebase : Firestore Database, onglet Règles, puis Publier.
+// Avant de coller : remplace ADRESSE_GOOGLE_DE_L_HOTE par l'adresse Google de l'hôte, en minuscules.
+// (Dans ce dépôt public, l'adresse reste volontairement en blanc.)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // L'hôte : le compte Google dont l'adresse, vérifiée par Google, est celle-ci. Lui seul écrit la carte.
+    function isHost() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'ADRESSE_GOOGLE_DE_L_HOTE';
+    }
+
+    // Les réglages de l'espace dont on donne la clé. Si l'espace n'existe pas, la règle échoue : tout est refusé.
+    function settingsOf(key) {
+      return get(/databases/$(database)/documents/espaces/$(key)).data.settings;
+    }
+
+    function isText(value, max) {
+      return value is string && value.size() <= max;
+    }
+
+    function isLevel(value, max) {
+      return value is number && value >= 0 && value <= max;
+    }
+
+    function isId(value) {
+      return value is string && value.matches('[A-Za-z0-9_-]{6,64}');
+    }
+
+    function hasExactly(data, fields) {
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields);
+    }
+
+    // Un avis écrit par le téléphone d'un invité : seize champs, chacun borné.
+    function isReview(d) {
+      return hasExactly(d, ['item', 'at', 'soiree', 'name', 'rating', 'text', 'eye', 'nose', 'feel',
+                            'fresh', 'round', 'tannin', 'body', 'power', 'finish', 'photo'])
+        && isText(d.item, 40) && d.item.size() > 0
+        && isText(d.at, 40) && isText(d.soiree, 60)
+        && isText(d.name, 30) && d.name.size() > 0
+        && isLevel(d.rating, 5) && isText(d.text, 400)
+        && isText(d.eye, 40) && isText(d.nose, 300) && isText(d.feel, 300)
+        && isLevel(d.fresh, 3) && isLevel(d.round, 3) && isLevel(d.tannin, 3)
+        && isLevel(d.body, 3) && isLevel(d.power, 3)
+        && isText(d.finish, 40) && isText(d.photo, 64);
+    }
+
+    // Un morceau proposé : jamais « déjà dans la playlist », et ses liens ne peuvent mener que chez Apple.
+    function isSong(d) {
+      return hasExactly(d, ['at', 'soiree', 'title', 'artist', 'name', 'done', 'url', 'art'])
+        && isText(d.at, 40) && isText(d.soiree, 60)
+        && isText(d.title, 120) && d.title.size() > 0
+        && isText(d.artist, 120) && isText(d.name, 30)
+        && d.done == false
+        && isText(d.url, 300) && (d.url == '' || d.url.matches('https://([a-z0-9-]+[.])*apple[.]com/.*'))
+        && isText(d.art, 300) && (d.art == '' || d.art.matches('https://([a-z0-9-]+[.])*mzstatic[.]com/.*'));
+    }
+
+    // Une photo : une image JPEG encodée en texte, de moins de 700 000 caractères, rattachée à un espace.
+    function isPhoto(d) {
+      return hasExactly(d, ['at', 'space', 'data'])
+        && isText(d.at, 40) && isId(d.space)
+        && d.data is string && d.data.size() <= 700000
+        && d.data[0:23] == 'data:image/jpeg;base64,';
+    }
+
+    // La porte : la question secrète. Tout le monde la lit, l'hôte seul la change.
+    match /accueil/{doc} {
+      allow get: if true;
+      allow list, write: if isHost();
+    }
+
+    // Le carnet de l'hôte : ses notes, ses sélections de soirée, la réponse à la question.
+    match /hote/{doc} {
+      allow read, write: if isHost();
+    }
+
+    // La carte des invités. Sa clé se calcule à partir de la réponse à la question secrète : on ne lit la carte
+    // qu'en donnant sa clé (get), et personne d'autre que l'hôte ne peut parcourir la liste des espaces (list).
+    match /espaces/{key} {
+      allow get: if true;
+      allow list, write: if isHost();
+
+      match /avis/{id} {
+        allow read: if true;
+        allow create: if isHost()
+          || (isId(id) && isReview(request.resource.data) && settingsOf(key).reviewsOpen == true);
+        allow update, delete: if isHost();
+      }
+
+      match /morceaux/{id} {
+        allow read: if true;
+        allow create: if isHost()
+          || (isId(id) && isSong(request.resource.data) && settingsOf(key).songsOpen == true);
+        allow update, delete: if isHost();
+      }
+    }
+
+    // Les photos des avis, rangées sous un identifiant long tiré au hasard : on ne lit une photo qu'en connaissant
+    // son identifiant. Pour en déposer une, il faut donner la clé d'un espace qui existe et où les avis sont ouverts.
+    match /photos/{id} {
+      allow get: if true;
+      allow list, update, delete: if isHost();
+      allow create: if isHost()
+        || (isId(id) && isPhoto(request.resource.data) && settingsOf(request.resource.data.space).reviewsOpen == true);
+    }
+  }
+}
