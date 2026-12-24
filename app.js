@@ -725,14 +725,14 @@ if (typeof document !== 'undefined') (function () {
   var ui = {
     mode: 'guest', tab: 'cocktail', htab: 'soir', editing: null, form: null,
     detail: '', tasting: null, filters: { cocktail: [], plat: [] }, wifiOpen: false, shop: false, songsView: false, qrDirect: true,
-    song: { title: '', artist: '', name: '', done: '', url: '', art: '' }
+    song: { title: '', artist: '', name: '', done: '', url: '', art: '', picked: false }
   };
   var temp = {
     confirm: '', presetForm: false, formError: '', tastingError: '', songError: '', songNamed: false, copied: false,
     photoBusy: false, photoError: '', photoData: '', photoSent: '', sending: false, dose: 1, shopText: '',
     gateAnswer: '', gateError: '', gateBusy: false, gateNote: '',
     signReady: false, signBusy: false, signError: '',
-    setup: null, access: null, showAnswer: false, welcome: '', found: [], finding: ''
+    setup: null, access: null, showAnswer: false, welcome: '', found: [], finding: '', pickedArt: ''
   };
 
   var bar = h('div', { class: 'pubbar' });
@@ -1065,7 +1065,7 @@ if (typeof document !== 'undefined') (function () {
     var song = saved.song && typeof saved.song === 'object' ? saved.song : {};
     ui.song = {
       title: clip(song.title, 120), artist: clip(song.artist, 120), name: clip(song.name, 30), done: oneOf(song.done, ['saved']),
-      url: hostedAt(song.url, 'apple.com'), art: hostedAt(song.art, 'mzstatic.com')
+      url: hostedAt(song.url, 'apple.com'), art: hostedAt(song.art, 'mzstatic.com'), picked: song.picked === true
     };
     var e = saved.editing, f = saved.form;
     if (e && typeof e === 'object' && f && typeof f === 'object') {
@@ -1962,7 +1962,8 @@ if (typeof document !== 'undefined') (function () {
   }
 
   function resetSong() {
-    ui.song = { title: '', artist: '', name: who.host ? '' : ui.song.name, done: '', url: '', art: '' };
+    ui.song = { title: '', artist: '', name: who.host ? '' : ui.song.name, done: '', url: '', art: '', picked: false };
+    temp.pickedArt = '';
     temp.found = [];
     temp.finding = '';
     temp.songError = '';
@@ -1992,11 +1993,18 @@ if (typeof document !== 'undefined') (function () {
     return (m ? m[1] : 'fr').toUpperCase();
   }
 
-  /* Recherche dans le catalogue d'Apple Music, sans compte ni clé. Le service d'Apple répond par un script (JSONP) :
-     c'est la seule forme de réponse qu'il garantit à une page d'un autre site. */
-  function appleSearch(term) {
+  /* ----- Recherche d'un morceau, sans compte ni clé -----
+     Le catalogue d'Apple Music d'abord : ses résultats portent le lien direct du titre, que l'hôte ouvrira d'un toucher.
+     Son service refuse parfois de répondre (il limite les demandes par connexion, et certaines connexions sont partagées
+     par beaucoup de monde) : la recherche continue alors dans le catalogue de Deezer, qui donne le titre et l'artiste exacts
+     mais pas de lien Apple Music. */
+
+  /* Interroge un service qui répond par un script (JSONP) : la seule forme que certains acceptent depuis un autre site. */
+  function byScript(url) {
     return new Promise(function (resolve, reject) {
-      var name = '__carteMorceaux' + (++jsonpCount);
+      /* Un nom de retour fait de lettres seulement : aucun service ne le refuse. */
+      var name = 'carteRetour';
+      for (var n = (++jsonpCount) * 1000 + Math.floor(Math.random() * 1000); n > 0; n = Math.floor(n / 26)) name += String.fromCharCode(97 + (n % 26));
       var script = document.createElement('script');
       var done = false;
       var finish = function () {
@@ -2005,22 +2013,55 @@ if (typeof document !== 'undefined') (function () {
         window[name] = function () {};
         if (script.parentNode) script.parentNode.removeChild(script);
       };
-      var timer = setTimeout(function () { if (!done) { finish(); reject(new Error('timeout')); } }, 8000);
-      window[name] = function (data) {
-        if (done) return;
-        finish();
-        var list = data && Array.isArray(data.results) ? data.results : [];
-        resolve(list.map(function (r) {
-          return {
-            title: tidy(clip(r && r.trackName, 120)), artist: tidy(clip(r && r.artistName, 120)),
-            url: hostedAt(r && r.trackViewUrl, 'apple.com'), art: hostedAt(r && r.artworkUrl60, 'mzstatic.com')
-          };
-        }).filter(function (r) { return r.title; }).slice(0, 5));
-      };
+      var timer = setTimeout(function () { if (!done) { finish(); reject(new Error('timeout')); } }, 6000);
+      window[name] = function (data) { if (!done) { finish(); resolve(data); } };
       script.onerror = function () { if (!done) { finish(); reject(new Error('network')); } };
-      script.src = 'https://itunes.apple.com/search?media=music&entity=song&limit=6&country=' + storefront() +
-        '&term=' + encodeURIComponent(term) + '&callback=' + name;
+      script.src = url + name;
       document.head.appendChild(script);
+    });
+  }
+
+  function appleRows(data) {
+    if (!data || !Array.isArray(data.results)) throw new Error('shape');
+    return data.results.map(function (r) {
+      return {
+        title: tidy(clip(r && r.trackName, 120)), artist: tidy(clip(r && r.artistName, 120)),
+        url: hostedAt(r && r.trackViewUrl, 'apple.com'), art: hostedAt(r && r.artworkUrl60, 'mzstatic.com')
+      };
+    }).filter(function (r) { return r.title; }).slice(0, 5);
+  }
+
+  function deezerRows(data) {
+    if (!data || data.error || !Array.isArray(data.data)) throw new Error('shape');
+    return data.data.map(function (r) {
+      return {
+        title: tidy(clip(r && r.title, 120)), artist: tidy(clip(r && r.artist && r.artist.name, 120)),
+        url: '', art: hostedAt(r && r.album && r.album.cover_small, 'dzcdn.net')
+      };
+    }).filter(function (r) { return r.title; }).slice(0, 5);
+  }
+
+  var appleQuietUntil = 0;
+
+  function appleSearch(term) {
+    var url = 'https://itunes.apple.com/search?media=music&entity=song&limit=6&country=' + storefront() + '&term=' + encodeURIComponent(term);
+    var direct = typeof fetch === 'function'
+      ? fetch(url, { credentials: 'omit' }).then(function (res) { if (!res.ok) throw new Error('status'); return res.json(); }).then(appleRows)
+      : Promise.reject(new Error('fetch'));
+    return direct.then(null, function () { return byScript(url + '&callback=').then(appleRows); });
+  }
+
+  function deezerSearch(term) {
+    return byScript('https://api.deezer.com/search?limit=6&output=jsonp&q=' + encodeURIComponent(term) + '&callback=').then(deezerRows);
+  }
+
+  /* Après un refus d'Apple, on ne lui redemande rien pendant deux minutes : inutile d'insister auprès d'un service qui limite. */
+  function searchSongs(term) {
+    var now = Date.now();
+    var first = now < appleQuietUntil ? Promise.reject(new Error('quiet')) : appleSearch(term);
+    return first.then(null, function () {
+      if (Date.now() >= appleQuietUntil) appleQuietUntil = Date.now() + 120000;
+      return deezerSearch(term);
     });
   }
 
@@ -2046,7 +2087,7 @@ if (typeof document !== 'undefined') (function () {
     findTimer = setTimeout(function () {
       temp.finding = 'busy';
       renderFound();
-      appleSearch(term).then(function (list) {
+      searchSongs(term).then(function (list) {
         findCache[asked] = list;
         if (seq !== findSeq) return;
         show(list);
@@ -2066,7 +2107,9 @@ if (typeof document !== 'undefined') (function () {
     d.title = r.title;
     d.artist = r.artist;
     d.url = r.url;
-    d.art = r.art;
+    d.art = hostedAt(r.art, 'mzstatic.com');
+    d.picked = true;
+    temp.pickedArt = r.art;
     temp.found = [];
     temp.finding = '';
     temp.songError = '';
@@ -2082,8 +2125,8 @@ if (typeof document !== 'undefined') (function () {
     if (temp.finding === 'busy' && !temp.found.length) { say('Recherche dans le catalogue…'); return; }
     if (temp.finding === 'none') { say('Aucun titre trouvé dans le catalogue : tu peux quand même proposer le tien.'); return; }
     if (temp.finding === 'failed') { say('Le catalogue ne répond pas pour le moment : écris le titre et l’artiste, ta proposition partira quand même.'); return; }
-    if (!temp.found.length) { say('Les titres du catalogue Apple Music s’affichent ici pendant que tu écris.'); return; }
-    var list = h('ul', { class: 'rows', 'aria-label': "Titres trouvés dans le catalogue d'Apple Music" });
+    if (!temp.found.length) { say('Les titres du catalogue s’affichent ici pendant que tu écris.'); return; }
+    var list = h('ul', { class: 'rows', 'aria-label': 'Titres trouvés dans le catalogue' });
     temp.found.forEach(function (r, i) {
       add(list, h('li', { class: 'row' },
         h('button', { class: 'row-open', type: 'button', id: 'g-found-' + i, onclick: function () { pickSong(r); } },
@@ -2103,12 +2146,13 @@ if (typeof document !== 'undefined') (function () {
     var d = ui.song;
     var g = {
       id: newId(), at: new Date().toISOString(), soiree: state.tonight.label.trim(),
-      title: tidy(d.title), artist: tidy(d.artist), name: tidy(d.name), done: false, url: d.url, art: d.art
+      title: tidy(d.title), artist: tidy(d.artist), name: tidy(d.name), done: false,
+      url: hostedAt(d.url, 'apple.com'), art: hostedAt(d.art, 'mzstatic.com')
     };
     if (!g.title) { songError('Écris le titre du morceau.', 'g-title'); return; }
     if (!g.name) { songError('Ajoute ton prénom pour signer ta proposition.', 'g-name'); return; }
     var twin = state.songs.filter(function (other) { return sameSong(other, g); })[0];
-    if (twin) { songError('Ce morceau est déjà dans la liste' + (twin.name ? ', proposé par ' + twin.name : '') + '.', d.url ? 'g-change' : 'g-title'); return; }
+    if (twin) { songError('Ce morceau est déjà dans la liste' + (twin.name ? ', proposé par ' + twin.name : '') + '.', d.picked ? 'g-change' : 'g-title'); return; }
     clearTimeout(findTimer);
     findSeq++;
     temp.songError = '';
@@ -2152,11 +2196,11 @@ if (typeof document !== 'undefined') (function () {
         temp.songError = '';
         saveUi();
       };
-      if (d.url) {
-        var change = link('Changer', function () { d.url = ''; d.art = ''; temp.songError = ''; saveUi(); renderAll(); focusId('g-title'); });
+      if (d.picked) {
+        var change = link('Changer', function () { d.url = ''; d.art = ''; d.picked = false; temp.pickedArt = ''; temp.songError = ''; saveUi(); renderAll(); focusId('g-title'); });
         change.id = 'g-change';
         add(wrap, h('div', { class: 'picked', id: 'g-picked' },
-          songArt(d),
+          songArt({ art: d.art || temp.pickedArt }),
           h('span', { class: 'row-main' }, h('span', { class: 'row-name' }, d.title), h('span', { class: 'row-sub' }, d.artist)),
           change));
       } else {

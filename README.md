@@ -36,4 +36,5 @@ La question secrète est une porte, pas un coffre-fort : une réponse trop facil
 - Firebase (base de données et connexion Google de l'hôte) ;
 - Google Fonts, pour les caractères ;
 - cdnjs, pour le générateur de QR codes (chargé seulement quand un QR code s'affiche) ;
-- le service de recherche d'Apple (`itunes.apple.com`), quand un invité cherche un morceau : le texte tapé part chez Apple, rien d'autre.
+- le service de recherche d'Apple (`itunes.apple.com`), quand un invité cherche un morceau : le texte tapé part chez Apple, rien d'autre ;
+- celui de Deezer (`api.deezer.com`), en secours, quand celui d'Apple ne répond pas.
