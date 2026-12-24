@@ -501,6 +501,32 @@ function songDoc(g) {
   return { at: g.at, soiree: g.soiree, title: g.title, artist: g.artist, name: g.name, done: g.done === true, url: g.url, art: g.art };
 }
 
+/* Deux catalogues n'écrivent pas un titre de la même façon : on compare sans majuscules, accents ni ponctuation.
+   keep : garder ce qui est entre parenthèses (la version : « Radio Edit », « Live »…), sauf les invités annoncés par feat. */
+function songWords(text, keep) {
+  var s = (typeof text === 'string' ? text : '').toLowerCase();
+  if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  s = s.replace(/[(\[]\s*(feat|ft|featuring|avec|with)\b[^)\]]*[)\]]/g, ' ').replace(/\s(feat|ft|featuring)\b\.?\s.*$/, ' ');
+  if (!keep) s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
+  return tidy(s.replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' '));
+}
+
+/* Parmi des titres trouvés, celui qui est bien le morceau voulu : même artiste, même titre, et la même version si elle existe.
+   null plutôt qu'un morceau douteux. */
+function bestTrack(rows, wanted) {
+  var artist = songWords(wanted.artist, true);
+  var exact = songWords(wanted.title, true);
+  var loose = songWords(wanted.title, false);
+  if (!artist || !loose) return null;
+  var byArtist = (Array.isArray(rows) ? rows : []).filter(function (r) {
+    var a = songWords(r.artist, true);
+    return !!a && (a === artist || (' ' + a + ' ').indexOf(' ' + artist + ' ') >= 0 || (' ' + artist + ' ').indexOf(' ' + a + ' ') >= 0);
+  });
+  return byArtist.filter(function (r) { return songWords(r.title, true) === exact; })[0]
+    || byArtist.filter(function (r) { return songWords(r.title, false) === loose; })[0]
+    || null;
+}
+
 /* Un identifiant long, tiré au hasard : le nom d'une photo dans la base. */
 function longId() {
   var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -2065,6 +2091,42 @@ if (typeof document !== 'undefined') (function () {
     });
   }
 
+  /* ----- Le lien direct d'un titre proposé sans lien -----
+     Un titre choisi chez Deezer, ou écrit à la main avec son artiste, arrive sans lien Apple Music. Le téléphone de l'hôte
+     le retrouve lui-même : il interroge le catalogue d'Apple pour ce titre et cet artiste, un morceau à la fois et sans se
+     presser (Apple n'accepte qu'une vingtaine de demandes par minute), puis garde le lien avec la proposition. */
+  var linkTried = Object.create(null);
+  var linkTimer = 0;
+
+  function findLinks() {
+    if (linkTimer || !who.host || !spaceKey || Date.now() < appleQuietUntil) return;
+    var next = state.songs.filter(function (g) { return !g.url && !g.done && g.artist && !linkTried[g.id]; })[0];
+    if (!next) return;
+    var key = spaceKey;
+    linkTimer = setTimeout(function () {
+      linkTried[next.id] = true;
+      appleSearch(next.title + ' ' + next.artist).then(function (rows) {
+        var hit = bestTrack(rows.filter(function (r) { return r.url; }), next);
+        if (hit && key === spaceKey && who.host) return backend.updateSong(key, next.id, { url: hit.url, art: hit.art });
+      }).then(function () {
+        linkTimer = 0;
+        findLinks();
+        if (!linkTimer) linksSettled();
+      }, function () {
+        /* Apple ne répond pas : ce titre sera redemandé plus tard, sans insister. */
+        linkTimer = 0;
+        delete linkTried[next.id];
+        appleQuietUntil = Date.now() + 5 * 60000;
+        linksSettled();
+      });
+    }, 4000);
+  }
+
+  /* Plus rien à chercher pour l'instant : la phrase qui annonçait la recherche s'efface de la liste de l'hôte. */
+  function linksSettled() {
+    if (shown === 'card' && ui.mode === 'host' && ui.songsView) sync();
+  }
+
   var findCache = Object.create(null);
 
   /* Cherche pendant la frappe, sans redessiner le formulaire : seule la liste des titres trouvés change. */
@@ -3048,6 +3110,10 @@ if (typeof document !== 'undefined') (function () {
     add(box, h('p', { class: 'hint' }, apple
       ? 'Ouvre chaque titre dans Apple Music, ajoute-le à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'
       : 'Ajoute chaque titre à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'));
+    if (apple && Date.now() >= appleQuietUntil && state.songs.some(function (g) { return !g.url && !g.done && g.artist && !linkTried[g.id]; })) {
+      add(box, h('p', { class: 'hint', id: 'songs-linking' }, 'Certains titres n’ont pas encore leur lien direct : ton téléphone le cherche tout seul, un titre à la fois, et « Chercher » devient « Ouvrir » dès qu’il est trouvé.'));
+    }
+    findLinks();
     var failed = h('p', { class: 'error', id: 'songs-error', role: 'alert' });
     failed.hidden = true;
     var fail = function (err) {

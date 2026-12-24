@@ -11,7 +11,7 @@
 <h1>Essai de la recherche</h1>
 <p>Cette page essaie plusieurs façons d'interroger les catalogues de musique. Elle n'affiche que des oui, des non et des durées.</p>
 <ol id="out"></ol>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 <script>
 (function () {
   var out = document.getElementById('out');
@@ -40,24 +40,9 @@
       return res.json().then(function (data) { say('statut ' + res.status + ' en ' + (Date.now() - started) + ' ms, ' + apple(data)); }, function () { say('statut ' + res.status + ', réponse illisible'); });
     }, function (err) { say('ÉCHEC après ' + (Date.now() - started) + ' ms (' + (err && err.name) + ')'); });
   })();
-  var sayLink = line('5. Lien Apple Music retrouvé à partir d’un titre Deezer');
-  function findLink(deezerUrl) {
-    if (hostedAt(deezerUrl, 'deezer.com') === '') { sayLink('pas de titre Deezer à convertir'); return; }
-    var started = Date.now();
-    fetch('https://api.song.link/v1-alpha.1/links?userCountry=FR&songIfSingle=true&url=' + encodeURIComponent(deezerUrl)).then(function (res) {
-      return res.json().then(function (data) {
-        var apple = data && data.linksByPlatform && data.linksByPlatform.appleMusic;
-        var url = apple && apple.url;
-        sayLink('statut ' + res.status + ' en ' + (Date.now() - started) + ' ms, lien Apple Music présent : ' + yes(typeof url === 'string') +
-          ', accepté (apple.com, https, moins de 300 caractères) : ' + yes(hostedAt(url, 'apple.com') !== '') +
-          ', désigne un titre précis : ' + yes(typeof url === 'string' && /[?&]i=\d+/.test(url) || /\/song\//.test(url || '')));
-      }, function () { sayLink('statut ' + res.status + ', réponse illisible'); });
-    }, function (err) { sayLink('ÉCHEC après ' + (Date.now() - started) + ' ms (' + (err && err.name) + ')'); });
-  }
   jsonp('https://api.deezer.com/search?q=get%20lucky%20daft%20punk&limit=6&output=jsonp&callback=', 'carteDeezerEssai', function (data) {
     var list = data && Array.isArray(data.data) ? data.data : [];
     var first = list[0] || {};
-    findLink(first.link);
     return list.length + ' résultats, titre : ' + yes(typeof first.title === 'string') + ', artiste : ' + yes(!!(first.artist && typeof first.artist.name === 'string')) +
       ', pochette en https sur dzcdn.net : ' + yes(!!(first.album && hostedAt(first.album.cover_small, 'dzcdn.net') !== '')) +
       ', lien du titre sur deezer.com : ' + yes(hostedAt(first.link, 'deezer.com') !== '') + (data && data.error ? ', erreur signalée : oui' : '');
