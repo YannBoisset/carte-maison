@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Essai des liens directs</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:24px;max-width:40em}li{margin:.45em 0}#end{font-weight:600}</style>
+</head>
+<body>
+<h1>Essai des liens directs</h1>
+<p>Pour dix titres connus, cette page fait ce que fait la carte : elle prend le premier titre proposé par Deezer, puis demande son lien direct à Apple, une demande toutes les quatre secondes. Elle n'affiche que des oui, des non et des durées. Compte une minute.</p>
+<ol id="out"></ol>
+<p id="end"></p>
+<script src="app.js?v=5"></script>
+<script>
+(function () {
+  var QUERIES = ['get lucky daft punk', 'billie jean', 'alors on danse stromae', 'bohemian rhapsody queen', 'dancing queen abba',
+    'djadja aya nakamura', 'titanium david guetta', 'la boheme aznavour', 'september earth wind fire', 'blinding lights the weeknd'];
+  var out = document.getElementById('out');
+  var end = document.getElementById('end');
+  var count = 0;
+  var asked = 0;
+  var answered = 0;
+  var found = 0;
+
+  function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+  function jsonp(url) {
+    return new Promise(function (resolve, reject) {
+      var name = 'essaiRetour';
+      for (var n = (++count) * 1000 + Math.floor(Math.random() * 1000); n > 0; n = Math.floor(n / 26)) name += String.fromCharCode(97 + (n % 26));
+      var script = document.createElement('script');
+      var timer = setTimeout(function () { reject(new Error('Deezer : rien après 8 s')); }, 8000);
+      window[name] = function (data) { clearTimeout(timer); resolve(data); };
+      script.onerror = function () { clearTimeout(timer); reject(new Error('Deezer : échec du chargement')); };
+      script.src = url + name;
+      document.head.appendChild(script);
+    });
+  }
+
+  function one(i) {
+    if (i >= QUERIES.length) {
+      end.textContent = 'Terminé. Apple a répondu à ' + answered + ' demandes sur ' + asked + ' ; lien direct trouvé pour ' + found + ' titres sur ' + QUERIES.length + '.';
+      return;
+    }
+    var label = (i + 1) + '. « ' + QUERIES[i] + ' » : ';
+    var li = document.createElement('li');
+    li.textContent = label + 'en cours…';
+    out.appendChild(li);
+    jsonp('https://api.deezer.com/search?limit=6&output=jsonp&q=' + encodeURIComponent(QUERIES[i]) + '&callback=').then(function (data) {
+      var first = data && Array.isArray(data.data) ? data.data[0] : null;
+      if (!first) throw new Error('Deezer : aucun titre');
+      var song = { title: tidy(clip(first.title, 120)), artist: tidy(clip(first.artist && first.artist.name, 120)) };
+      var mention = /[(\[]/.test(song.title);
+      var started = Date.now();
+      asked++;
+      return fetch('https://itunes.apple.com/search?media=music&entity=song&limit=12&country=FR&term=' + encodeURIComponent(linkTerm(song)), { credentials: 'omit' }).then(function (res) {
+        if (!res.ok) throw new Error('Apple a refusé (' + res.status + ') après ' + (Date.now() - started) + ' ms');
+        return res.json();
+      }, function () {
+        throw new Error('Apple n’a pas répondu (' + (Date.now() - started) + ' ms)');
+      }).then(function (body) {
+        answered++;
+        var rows = (body && Array.isArray(body.results) ? body.results : []).map(function (r) {
+          return { title: tidy(clip(r && r.trackName, 120)), artist: tidy(clip(r && r.artistName, 120)), url: hostedAt(r && r.trackViewUrl, 'apple.com') };
+        }).filter(function (r) { return r.title && r.url; });
+        var hit = bestTrack(rows, song);
+        if (hit) found++;
+        var same = !!hit && songWords(hit.title, true) === songWords(song.title, true);
+        li.textContent = label + 'Deezer oui' + (mention ? ' (titre avec mention)' : '') + ' ; Apple a répondu en ' + (Date.now() - started) + ' ms, ' + rows.length + ' titres ; lien direct : '
+          + (hit ? 'oui' + (same ? ', même intitulé' : ', autre version du même titre') : 'NON');
+      });
+    }).then(null, function (err) {
+      li.textContent = label + 'ÉCHEC : ' + ((err && err.message) || 'erreur');
+    }).then(function () { return wait(4000); }).then(function () { one(i + 1); });
+  }
+
+  one(0);
+})();
+</script>
+</body>
+</html>

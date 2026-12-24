@@ -503,28 +503,59 @@ function songDoc(g) {
 
 /* Deux catalogues n'écrivent pas un titre de la même façon : on compare sans majuscules, accents ni ponctuation.
    keep : garder ce qui est entre parenthèses (la version : « Radio Edit », « Live »…), sauf les invités annoncés par feat. */
+/* Tout ce qui n'est ni lettre ni chiffre, dans toutes les écritures (ou, sur un très vieux navigateur, en lettres latines). */
+var NOT_WORD = (function () {
+  try { return new RegExp('[^\\p{L}\\p{N}\\p{M}]+', 'gu'); } catch (e) { return /[^a-z0-9]+/g; }
+})();
+
 function songWords(text, keep) {
   var s = (typeof text === 'string' ? text : '').toLowerCase();
   if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   s = s.replace(/[(\[]\s*(feat|ft|featuring|avec|with)\b[^)\]]*[)\]]/g, ' ').replace(/\s(feat|ft|featuring)\b\.?\s.*$/, ' ');
   if (!keep) s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
-  return tidy(s.replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' '));
+  return tidy(s.replace(/&/g, ' and ').replace(NOT_WORD, ' '));
 }
 
-/* Parmi des titres trouvés, celui qui est bien le morceau voulu : même artiste, même titre, et la même version si elle existe.
-   null plutôt qu'un morceau douteux. */
+/* Ce qu'on demande au catalogue d'Apple pour retrouver un morceau : son titre sans mention entre parenthèses ni « feat. »,
+   puis son artiste. */
+function linkTerm(song) {
+  var title = tidy(String(song.title || '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s(feat|ft|featuring)\b\.?\s.*$/i, ' '));
+  return tidy((title || tidy(String(song.title || ''))) + ' ' + String(song.artist || ''));
+}
+
+/* Parmi des titres trouvés, celui qui est bien le morceau voulu : même artiste et même titre. S'il en existe plusieurs
+   versions, celle qui porte le même nom, sinon celle dont la mention (radio edit, live, remaster…) ressemble le plus à
+   celle voulue, en évitant un autre enregistrement que celui demandé. null plutôt qu'un autre morceau. */
+var OTHER_TAKES = ['live', 'remix', 'mix', 'acoustic', 'acoustique', 'instrumental', 'karaoke', 'demo', 'cover', 'reprise'];
+
 function bestTrack(rows, wanted) {
   var artist = songWords(wanted.artist, true);
   var exact = songWords(wanted.title, true);
   var loose = songWords(wanted.title, false);
   if (!artist || !loose) return null;
-  var byArtist = (Array.isArray(rows) ? rows : []).filter(function (r) {
+  var base = loose.split(' ');
+  var mention = function (title) {
+    return songWords(title, true).split(' ').filter(function (w) { return base.indexOf(w) < 0; });
+  };
+  var want = mention(wanted.title);
+  var best = null;
+  var bestScore = -Infinity;
+  (Array.isArray(rows) ? rows : []).forEach(function (r) {
+    if (!r) return;
     var a = songWords(r.artist, true);
-    return !!a && (a === artist || (' ' + a + ' ').indexOf(' ' + artist + ' ') >= 0 || (' ' + artist + ' ').indexOf(' ' + a + ' ') >= 0);
+    if (!a || !(a === artist || (' ' + a + ' ').indexOf(' ' + artist + ' ') >= 0 || (' ' + artist + ' ').indexOf(' ' + a + ' ') >= 0)) return;
+    if (songWords(r.title, false) !== loose) return;
+    var score = 1000;
+    if (songWords(r.title, true) !== exact) {
+      var has = mention(r.title);
+      var shared = has.filter(function (w) { return want.indexOf(w) >= 0; });
+      var added = has.filter(function (w) { return want.indexOf(w) < 0; });
+      score = shared.length * 10 - added.length - (want.length - shared.length)
+        - 5 * added.filter(function (w) { return OTHER_TAKES.indexOf(w) >= 0; }).length;
+    }
+    if (score > bestScore) { best = r; bestScore = score; }
   });
-  return byArtist.filter(function (r) { return songWords(r.title, true) === exact; })[0]
-    || byArtist.filter(function (r) { return songWords(r.title, false) === loose; })[0]
-    || null;
+  return best;
 }
 
 /* Un identifiant long, tiré au hasard : le nom d'une photo dans la base. */
@@ -2020,12 +2051,12 @@ if (typeof document !== 'undefined') (function () {
   }
 
   /* ----- Recherche d'un morceau, sans compte ni clé -----
-     Le catalogue d'Apple Music d'abord : ses résultats portent le lien direct du titre, que l'hôte ouvrira d'un toucher.
-     Son service refuse parfois de répondre (il limite les demandes par connexion, et certaines connexions sont partagées
-     par beaucoup de monde) : la recherche continue alors dans le catalogue de Deezer, qui donne le titre et l'artiste exacts
-     mais pas de lien Apple Music. */
+     Les titres proposés pendant la frappe viennent du catalogue de Deezer, qui accepte beaucoup de demandes.
+     Le service de recherche d'Apple, lui, n'en accepte qu'une vingtaine par minute pour toute une connexion (et une connexion
+     mobile est partagée par beaucoup de monde) : il refuse donc souvent. On ne lui demande qu'une chose, une fois le morceau
+     choisi : son lien direct dans Apple Music, celui que l'hôte ouvrira d'un toucher. */
 
-  /* Interroge un service qui répond par un script (JSONP) : la seule forme que certains acceptent depuis un autre site. */
+  /* Interroge un service qui répond par un script (JSONP) : la seule forme que Deezer accepte depuis un autre site. */
   function byScript(url) {
     return new Promise(function (resolve, reject) {
       /* Un nom de retour fait de lettres seulement : aucun service ne le refuse. */
@@ -2054,7 +2085,7 @@ if (typeof document !== 'undefined') (function () {
         title: tidy(clip(r && r.trackName, 120)), artist: tidy(clip(r && r.artistName, 120)),
         url: hostedAt(r && r.trackViewUrl, 'apple.com'), art: hostedAt(r && r.artworkUrl60, 'mzstatic.com')
       };
-    }).filter(function (r) { return r.title; }).slice(0, 5);
+    }).filter(function (r) { return r.title; });
   }
 
   function deezerRows(data) {
@@ -2067,64 +2098,131 @@ if (typeof document !== 'undefined') (function () {
     }).filter(function (r) { return r.title; }).slice(0, 5);
   }
 
+  /* Après un refus d'Apple, ce téléphone ne lui redemande rien pendant un moment : vingt secondes, puis de plus en plus
+     longtemps si les refus se suivent (cinq minutes au plus). */
   var appleQuietUntil = 0;
+  var appleRefusals = 0;
+  /* Deux façons de l'interroger, une seule par demande : la lecture directe et la réponse par script. Selon le téléphone
+     et le réseau, l'une passe mieux que l'autre : on change après un refus, on garde celle qui vient de marcher. */
+  var appleByScript = typeof fetch !== 'function';
 
-  function appleSearch(term) {
-    var url = 'https://itunes.apple.com/search?media=music&entity=song&limit=6&country=' + storefront() + '&term=' + encodeURIComponent(term);
-    var direct = typeof fetch === 'function'
-      ? fetch(url, { credentials: 'omit' }).then(function (res) { if (!res.ok) throw new Error('status'); return res.json(); }).then(appleRows)
-      : Promise.reject(new Error('fetch'));
-    return direct.then(null, function () { return byScript(url + '&callback=').then(appleRows); });
+  function appleSearch(term, limit) {
+    if (Date.now() < appleQuietUntil) return Promise.reject(new Error('quiet'));
+    var url = 'https://itunes.apple.com/search?media=music&entity=song&limit=' + limit + '&country=' + storefront() + '&term=' + encodeURIComponent(term);
+    var asked = appleByScript
+      ? byScript(url + '&callback=')
+      : fetch(url, { credentials: 'omit' }).then(function (res) {
+        if (!res.ok) throw new Error('status');
+        return res.json();
+      });
+    return asked.then(appleRows).then(function (rows) {
+      appleRefusals = 0;
+      return rows;
+    }, function (err) {
+      appleRefusals++;
+      appleQuietUntil = Date.now() + Math.min(20000 * Math.pow(2, appleRefusals - 1), 300000);
+      if (typeof fetch === 'function') appleByScript = !appleByScript;
+      throw err;
+    });
   }
 
   function deezerSearch(term) {
     return byScript('https://api.deezer.com/search?limit=6&output=jsonp&q=' + encodeURIComponent(term) + '&callback=').then(deezerRows);
   }
 
-  /* Après un refus d'Apple, on ne lui redemande rien pendant deux minutes : inutile d'insister auprès d'un service qui limite. */
   function searchSongs(term) {
-    var now = Date.now();
-    var first = now < appleQuietUntil ? Promise.reject(new Error('quiet')) : appleSearch(term);
-    return first.then(null, function () {
-      if (Date.now() >= appleQuietUntil) appleQuietUntil = Date.now() + 120000;
-      return deezerSearch(term);
+    return deezerSearch(term).then(null, function () {
+      return appleSearch(term, 6).then(function (rows) { return rows.slice(0, 5); });
     });
   }
 
-  /* ----- Le lien direct d'un titre proposé sans lien -----
-     Un titre choisi chez Deezer, ou écrit à la main avec son artiste, arrive sans lien Apple Music. Le téléphone de l'hôte
-     le retrouve lui-même : il interroge le catalogue d'Apple pour ce titre et cet artiste, un morceau à la fois et sans se
-     presser (Apple n'accepte qu'une vingtaine de demandes par minute), puis garde le lien avec la proposition. */
-  var linkTried = Object.create(null);
-  var linkTimer = 0;
-
-  function findLinks() {
-    if (linkTimer || !who.host || !spaceKey || Date.now() < appleQuietUntil) return;
-    var next = state.songs.filter(function (g) { return !g.url && !g.done && g.artist && !linkTried[g.id]; })[0];
-    if (!next) return;
-    var key = spaceKey;
-    linkTimer = setTimeout(function () {
-      linkTried[next.id] = true;
-      appleSearch(next.title + ' ' + next.artist).then(function (rows) {
-        var hit = bestTrack(rows.filter(function (r) { return r.url; }), next);
-        if (hit && key === spaceKey && who.host) return backend.updateSong(key, next.id, { url: hit.url, art: hit.art });
-      }).then(function () {
-        linkTimer = 0;
-        findLinks();
-        if (!linkTimer) linksSettled();
-      }, function () {
-        /* Apple ne répond pas : ce titre sera redemandé plus tard, sans insister. */
-        linkTimer = 0;
-        delete linkTried[next.id];
-        appleQuietUntil = Date.now() + 5 * 60000;
-        linksSettled();
-      });
-    }, 4000);
+  /* Le lien Apple Music d'un morceau dont on connaît le titre et l'artiste : une seule demande.
+     On cherche le titre sans ses mentions (radio edit, remaster, feat.…), qu'Apple n'écrit pas toujours comme les autres,
+     et on choisit parmi les versions trouvées la plus proche de celle voulue.
+     Rend null si Apple répond sans connaître ce morceau, et échoue s'il ne répond pas. */
+  function appleLink(song) {
+    return appleSearch(linkTerm(song), 12).then(function (rows) {
+      return bestTrack(rows.filter(function (r) { return r.url; }), song);
+    });
   }
 
-  /* Plus rien à chercher pour l'instant : la phrase qui annonçait la recherche s'efface de la liste de l'hôte. */
-  function linksSettled() {
-    if (shown === 'card' && ui.mode === 'host' && ui.songsView) sync();
+  /* ----- Le lien direct d'un titre arrivé sans lien -----
+     Quand le téléphone de l'invité n'a pas obtenu le lien, celui de l'hôte s'en charge tant que l'espace hôte est ouvert :
+     un morceau à la fois, sans se presser, en revenant plus tard sur ceux qu'Apple a refusés. Le lien trouvé est gardé
+     avec la proposition, pour tous les appareils. */
+  var LINK_TRIES = 6;
+  var LINK_SETTLED = 99;
+  var linkTries = Object.create(null);
+  var linkTimer = 0;
+  var linkBusy = false;
+  var linkRefused = false;
+  var linkShown = '';
+
+  /* La playlist de la maison est-elle chez Apple Music ? Sans adresse de playlist, on le suppose. */
+  function applePlaylist() {
+    return /^https:\/\/music\.apple\.com\//i.test(tidy(state.settings.playlistUrl)) || !state.settings.playlistUrl.trim();
+  }
+
+  function linkMissing(g) {
+    return !g.url && !g.done && !!g.artist;
+  }
+
+  /* Un titre dont le lien reste à demander. */
+  function linkWanted(g) {
+    return linkMissing(g) && (linkTries[g.id] || 0) < LINK_TRIES;
+  }
+
+  /* Où en est la recherche des liens, pour la phrase montrée à l'hôte :
+     '' rien à dire, 'asking' en cours, 'refused' Apple vient de refuser, 'stopped' il a refusé à chaque essai. */
+  function linkState() {
+    if (!who.host || !applePlaylist()) return '';
+    if (state.songs.some(linkWanted)) return linkRefused ? 'refused' : 'asking';
+    return state.songs.some(function (g) { return linkMissing(g) && linkTries[g.id] !== LINK_SETTLED; }) ? 'stopped' : '';
+  }
+
+  function findLinks(now) {
+    if (linkTimer || linkBusy || !who.host || !spaceKey || !applePlaylist()) return;
+    var waiting = state.songs.filter(linkWanted);
+    if (!waiting.length) return;
+    /* Le moins essayé d'abord : un titre qu'Apple refuse ne retarde pas les autres. */
+    waiting.sort(function (x, y) { return (linkTries[x.id] || 0) - (linkTries[y.id] || 0); });
+    var id = waiting[0].id;
+    var key = spaceKey;
+    linkTimer = setTimeout(function () {
+      linkTimer = 0;
+      /* Entre-temps, le titre a pu recevoir son lien, être coché ou supprimé, et Apple a pu demander une pause. */
+      var song = state.songs.filter(function (g) { return g.id === id; })[0];
+      if (!song || !linkWanted(song) || key !== spaceKey || Date.now() < appleQuietUntil) { findLinks(); return; }
+      var tries = (linkTries[id] || 0) + 1;
+      linkTries[id] = tries;
+      linkBusy = true;
+      appleLink(song).then(function (hit) {
+        /* Apple a répondu : il donne le lien, ou il ne connaît pas ce morceau sous ce nom. Dans les deux cas, on n'y revient pas. */
+        linkRefused = false;
+        linkTries[id] = LINK_SETTLED;
+        if (!hit || key !== spaceKey || !who.host) return null;
+        return backend.updateSong(key, id, { url: hit.url, art: hit.art }).then(null, function () { linkTries[id] = tries; });
+      }, function () {
+        linkRefused = true;
+      }).then(linkStep, linkStep);
+    }, now ? 0 : Math.max(4000, appleQuietUntil - Date.now() + 500));
+  }
+
+  function linkStep() {
+    linkBusy = false;
+    findLinks();
+    /* La phrase montrée à l'hôte suit : la liste n'est redessinée que si elle change. */
+    if (linkState() !== linkShown && shown === 'card' && ui.mode === 'host' && ui.songsView) sync();
+  }
+
+  /* L'hôte redemande tout de suite les liens qu'Apple a refusés. */
+  function relink() {
+    Object.keys(linkTries).forEach(function (id) { if (linkTries[id] !== LINK_SETTLED) delete linkTries[id]; });
+    appleQuietUntil = 0;
+    linkRefused = false;
+    if (linkTimer) { clearTimeout(linkTimer); linkTimer = 0; }
+    findLinks(true);
+    renderAll();
   }
 
   var findCache = Object.create(null);
@@ -2143,8 +2241,7 @@ if (typeof document !== 'undefined') (function () {
       temp.finding = list.length ? '' : 'none';
       renderFound();
     };
-    /* Le service d'Apple n'accepte qu'une vingtaine de recherches par minute pour toute la maison (les téléphones sur le même
-       Wi-Fi comptent ensemble) : on attend une pause dans la frappe, et une recherche déjà faite n'est pas redemandée. */
+    /* On attend une pause dans la frappe, et une recherche déjà faite n'est pas redemandée. */
     if (findCache[asked]) { show(findCache[asked]); return; }
     findTimer = setTimeout(function () {
       temp.finding = 'busy';
@@ -2178,6 +2275,18 @@ if (typeof document !== 'undefined') (function () {
     saveUi();
     renderAll();
     focusId(d.name ? 'g-send' : 'g-name');
+    /* Le lien direct du morceau choisi, demandé une seule fois à Apple pendant que l'invité signe. S'il n'arrive pas,
+       la proposition part sans lui : le téléphone de l'hôte le cherchera. */
+    if (!d.url && d.artist && applePlaylist()) {
+      var title = d.title;
+      var artist = d.artist;
+      appleLink({ title: title, artist: artist }).then(function (hit) {
+        if (!hit || ui.song !== d || !d.picked || d.done || d.title !== title || d.artist !== artist) return;
+        d.url = hit.url;
+        d.art = hit.art;
+        saveUi();
+      }, function () {});
+    }
   }
 
   /* Sous le champ du titre : ce que la recherche est en train de faire, puis les titres trouvés. */
@@ -2850,6 +2959,7 @@ if (typeof document !== 'undefined') (function () {
 
   function viewHost() {
     var wrap = h('div', { class: 'host' });
+    findLinks();
     add(wrap, h('div', { class: 'hostbar' },
       h('h1', null, 'Espace hôte'),
       h('button', { class: 'ghost', id: 'host-close', type: 'button', onclick: function () { ui.detail = ''; ui.tasting = null; setMode('guest'); } }, 'Voir la carte')));
@@ -3096,7 +3206,7 @@ if (typeof document !== 'undefined') (function () {
   }
 
   function viewSongsHost() {
-    var apple = /^https:\/\/music\.apple\.com\//i.test(tidy(state.settings.playlistUrl)) || !state.settings.playlistUrl.trim();
+    var apple = applePlaylist();
     var box = h('div', { class: 'songs-host' });
     add(box, h('div', { class: 'crumb' },
       h('button', { class: 'ghost', id: 'songs-close', type: 'button', onclick: function () { setSongsView(false); } }, 'Retour à Ce soir')));
@@ -3110,10 +3220,16 @@ if (typeof document !== 'undefined') (function () {
     add(box, h('p', { class: 'hint' }, apple
       ? 'Ouvre chaque titre dans Apple Music, ajoute-le à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'
       : 'Ajoute chaque titre à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'));
-    if (apple && Date.now() >= appleQuietUntil && state.songs.some(function (g) { return !g.url && !g.done && g.artist && !linkTried[g.id]; })) {
-      add(box, h('p', { class: 'hint', id: 'songs-linking' }, 'Certains titres n’ont pas encore leur lien direct : ton téléphone le cherche tout seul, un titre à la fois, et « Chercher » devient « Ouvrir » dès qu’il est trouvé.'));
+    linkShown = linkState();
+    if (linkShown) {
+      var again = link('Redemander maintenant', relink);
+      again.id = 'songs-relink';
+      add(box, h('p', { class: 'hint', id: 'songs-linking' },
+        linkShown === 'asking' ? 'Ton téléphone demande à Apple le lien direct des titres qui n’en ont pas, un à la fois : « Chercher » devient « Ouvrir » dès qu’il l’obtient.'
+          : linkShown === 'refused' ? 'Apple limite les demandes de liens directs et vient d’en refuser une : ton téléphone réessaie dans un moment. '
+            : 'Apple n’a pas donné le lien direct de certains titres : pour eux, « Chercher » ouvre la recherche d’Apple Music. ',
+        linkShown === 'asking' ? null : again));
     }
-    findLinks();
     var failed = h('p', { class: 'error', id: 'songs-error', role: 'alert' });
     failed.hidden = true;
     var fail = function (err) {

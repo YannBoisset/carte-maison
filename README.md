@@ -36,5 +36,5 @@ La question secrète est une porte, pas un coffre-fort : une réponse trop facil
 - Firebase (base de données et connexion Google de l'hôte) ;
 - Google Fonts, pour les caractères ;
 - cdnjs, pour le générateur de QR codes (chargé seulement quand un QR code s'affiche) ;
-- le service de recherche d'Apple (`itunes.apple.com`), quand un invité cherche un morceau : le texte tapé part chez Apple, rien d'autre ;
-- celui de Deezer (`api.deezer.com`), en secours, quand celui d'Apple ne répond pas.
+- le service de recherche de Deezer (`api.deezer.com`), quand un invité cherche un morceau : le texte tapé part chez Deezer, rien d'autre ;
+- celui d'Apple (`itunes.apple.com`), une fois le morceau choisi, pour obtenir son lien direct dans Apple Music : le titre et l'artiste partent chez Apple, rien d'autre. Si Apple refuse (il limite ces demandes), le téléphone de l'hôte redemande plus tard, depuis l'espace hôte. Il sert aussi de secours à la recherche quand Deezer ne répond pas : le texte tapé part alors chez Apple.
