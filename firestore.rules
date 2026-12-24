@@ -20,12 +20,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/espaces/$(key)).data.settings;
     }
 
-    function isText(value, max) {
-      return value is string && value.size() <= max;
+    function isText(value, most) {
+      return value is string && value.size() <= most;
     }
 
-    function isLevel(value, max) {
-      return value is number && value >= 0 && value <= max;
+    function isLevel(value, most) {
+      return value is number && value >= 0 && value <= most;
     }
 
     function isId(value) {
@@ -70,13 +70,13 @@ service cloud.firestore {
     }
 
     // La porte : la question secrète. Tout le monde la lit, l'hôte seul la change.
-    match /accueil/{doc} {
+    match /accueil/{fiche} {
       allow get: if true;
       allow list, write: if isHost();
     }
 
     // Le carnet de l'hôte : ses notes, ses sélections de soirée, la réponse à la question.
-    match /hote/{doc} {
+    match /hote/{fiche} {
       allow read, write: if isHost();
     }
 
