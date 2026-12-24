@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Essai de la recherche de morceaux</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:24px;max-width:40em}li{margin:.3em 0}</style>
+</head>
+<body>
+<h1>Essai de la recherche de morceaux</h1>
+<p>Cette page vérifie que le service de recherche d'Apple répond bien au site. Elle n'affiche aucun contenu, seulement des oui et des non.</p>
+<ul id="out"><li>Essai en cours…</li></ul>
+<script src="app.js?v=1"></script>
+<script>
+(function () {
+  var out = document.getElementById('out');
+  var started = Date.now();
+  var done = false;
+  function show(lines) {
+    out.textContent = '';
+    lines.forEach(function (line) { var li = document.createElement('li'); li.textContent = line; out.appendChild(li); });
+  }
+  function yes(v) { return v ? 'oui' : 'non'; }
+  var script = document.createElement('script');
+  var timer = setTimeout(function () { if (!done) { done = true; show(['reponse recue : non (rien apres 8 secondes)']); } }, 8000);
+  window.__carteMorceauxEssai = function (data) {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    var list = data && Array.isArray(data.results) ? data.results : [];
+    var first = list[0] || {};
+    show([
+      'reponse recue : oui, en ' + (Date.now() - started) + ' ms',
+      'nombre de resultats : ' + list.length,
+      'titre present : ' + yes(typeof first.trackName === 'string' && first.trackName.length > 0),
+      'artiste present : ' + yes(typeof first.artistName === 'string' && first.artistName.length > 0),
+      'lien du titre accepte (apple.com, https) : ' + yes(hostedAt(first.trackViewUrl, 'apple.com') !== ''),
+      'pochette acceptee (mzstatic.com, https) : ' + yes(hostedAt(first.artworkUrl60, 'mzstatic.com') !== ''),
+      'tous les resultats ont un lien accepte : ' + yes(list.length > 0 && list.every(function (r) { return hostedAt(r.trackViewUrl, 'apple.com') !== ''; }))
+    ]);
+  };
+  script.onerror = function () { if (!done) { done = true; clearTimeout(timer); show(['reponse recue : non (le chargement a echoue)']); } };
+  script.src = 'https://itunes.apple.com/search?media=music&entity=song&limit=6&country=FR&term=' + encodeURIComponent('get lucky daft punk') + '&callback=__carteMorceauxEssai';
+  document.head.appendChild(script);
+})();
+</script>
+</body>
+</html>
