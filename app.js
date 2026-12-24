@@ -2053,7 +2053,7 @@ if (typeof document !== 'undefined') (function () {
       }, function () {
         if (seq !== findSeq) return;
         temp.found = [];
-        temp.finding = '';
+        temp.finding = 'failed';
         renderFound();
       });
     }, 600);
@@ -2075,11 +2075,14 @@ if (typeof document !== 'undefined') (function () {
     focusId(d.name ? 'g-send' : 'g-name');
   }
 
+  /* Sous le champ du titre : ce que la recherche est en train de faire, puis les titres trouvés. */
   function fillFound(box) {
     box.textContent = '';
-    if (temp.finding === 'busy' && !temp.found.length) { add(box, h('p', { class: 'hint' }, 'Recherche…')); return; }
-    if (temp.finding === 'none') { add(box, h('p', { class: 'hint' }, 'Aucun titre trouvé : tu peux quand même proposer le tien.')); return; }
-    if (!temp.found.length) return;
+    var say = function (text) { add(box, h('p', { class: 'hint', id: 'g-found-state' }, text)); };
+    if (temp.finding === 'busy' && !temp.found.length) { say('Recherche dans le catalogue…'); return; }
+    if (temp.finding === 'none') { say('Aucun titre trouvé dans le catalogue : tu peux quand même proposer le tien.'); return; }
+    if (temp.finding === 'failed') { say('Le catalogue ne répond pas pour le moment : écris le titre et l’artiste, ta proposition partira quand même.'); return; }
+    if (!temp.found.length) { say('Les titres du catalogue Apple Music s’affichent ici pendant que tu écris.'); return; }
     var list = h('ul', { class: 'rows', 'aria-label': "Titres trouvés dans le catalogue d'Apple Music" });
     temp.found.forEach(function (r, i) {
       add(list, h('li', { class: 'row' },
@@ -2142,7 +2145,7 @@ if (typeof document !== 'undefined') (function () {
         temp.songNamed = true;
         if (!d.name && !who.host && readKey(HOST_KEY, LOCAL) !== true) d.name = readName();
       }
-      add(wrap, h('p', null, "Pas besoin d'abonnement : cherche ton titre, il rejoint la liste de la soirée et ton hôte l'ajoute à la playlist."));
+      add(wrap, h('p', null, "Pas besoin d'abonnement : écris un titre, choisis-le dans la liste qui s'affiche, et il rejoint la sélection de la soirée. Ton hôte l'ajoute ensuite à la playlist."));
       var calm = function () {
         var shownError = document.getElementById('g-error');
         if (shownError && shownError.parentNode) shownError.parentNode.removeChild(shownError);
@@ -2157,7 +2160,7 @@ if (typeof document !== 'undefined') (function () {
           h('span', { class: 'row-main' }, h('span', { class: 'row-name' }, d.title), h('span', { class: 'row-sub' }, d.artist)),
           change));
       } else {
-        add(wrap, field('g-title', 'Titre', bound('input', 'g-title', d, 'title', 120, 'Get Lucky', function () { calm(); findSongs(); })));
+        add(wrap, field('g-title', 'Titre du morceau', bound('input', 'g-title', d, 'title', 120, 'Get Lucky', function () { calm(); findSongs(); })));
         var found = h('div', { class: 'found', id: 'g-found', 'aria-live': 'polite' });
         fillFound(found);
         add(wrap, found);
