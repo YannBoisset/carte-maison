@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Essai de la recherche de morceaux</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:24px;max-width:40em}li{margin:.45em 0}b{font-weight:600}</style>
+</head>
+<body>
+<h1>Essai de la recherche</h1>
+<p>Cette page essaie plusieurs façons d'interroger les catalogues de musique. Elle n'affiche que des oui, des non et des durées.</p>
+<ol id="out"></ol>
+<script src="app.js?v=2"></script>
+<script>
+(function () {
+  var out = document.getElementById('out');
+  function line(label) { var li = document.createElement('li'); li.textContent = label + ' : en cours…'; out.appendChild(li); return function (text) { li.textContent = label + ' : ' + text; }; }
+  function yes(v) { return v ? 'oui' : 'non'; }
+  function jsonp(url, name, describe, say) {
+    var started = Date.now(), done = false;
+    var script = document.createElement('script');
+    var timer = setTimeout(function () { if (!done) { done = true; say('ÉCHEC, rien après 8 s'); } }, 8000);
+    window[name] = function (data) { if (done) return; done = true; clearTimeout(timer); say('réponse en ' + (Date.now() - started) + ' ms, ' + describe(data)); };
+    script.onerror = function () { if (!done) { done = true; clearTimeout(timer); say('ÉCHEC du chargement après ' + (Date.now() - started) + ' ms'); } };
+    script.src = url + name;
+    document.head.appendChild(script);
+  }
+  function apple(data) {
+    var list = data && Array.isArray(data.results) ? data.results : [];
+    return list.length + ' résultats, liens acceptés : ' + yes(list.length > 0 && list.every(function (r) { return hostedAt(r.trackViewUrl, 'apple.com') !== ''; }));
+  }
+  var base = 'https://itunes.apple.com/search?media=music&entity=song&limit=6&country=FR&term=';
+  jsonp(base + 'get&callback=', '__carteMorceaux1', apple, line('1. Apple, comme le site le fait aujourd’hui'));
+  jsonp(base + 'get%20lucky&callback=', 'carteMorceauxEssai', apple, line('2. Apple, autre nom de retour'));
+  (function () {
+    var say = line('3. Apple, lecture directe');
+    var started = Date.now();
+    fetch(base + 'get%20lucky%20daft').then(function (res) {
+      return res.json().then(function (data) { say('statut ' + res.status + ' en ' + (Date.now() - started) + ' ms, ' + apple(data)); }, function () { say('statut ' + res.status + ', réponse illisible'); });
+    }, function (err) { say('ÉCHEC après ' + (Date.now() - started) + ' ms (' + (err && err.name) + ')'); });
+  })();
+  jsonp('https://api.deezer.com/search?q=get%20lucky&limit=6&output=jsonp&callback=', 'carteDeezerEssai', function (data) {
+    var list = data && Array.isArray(data.data) ? data.data : [];
+    var first = list[0] || {};
+    return list.length + ' résultats, titre : ' + yes(typeof first.title === 'string') + ', artiste : ' + yes(!!(first.artist && typeof first.artist.name === 'string')) +
+      ', pochette en https sur dzcdn.net : ' + yes(!!(first.album && hostedAt(first.album.cover_small, 'dzcdn.net') !== '')) + (data && data.error ? ', erreur signalée : oui' : '');
+  }, line('4. Deezer'));
+})();
+</script>
+</body>
+</html>
