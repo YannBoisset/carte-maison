@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Essai de quelques titres</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:24px;max-width:44em}li{margin:.6em 0}#end{font-weight:600}</style>
+</head>
+<body>
+<h1>Essai de quelques titres</h1>
+<p>Pour les titres donnés dans l'adresse, cette page demande leur lien direct à Apple comme le fait la carte, une demande toutes les quatre secondes. Elle n'affiche que des oui, des non et des nombres.</p>
+<ol id="out"></ol>
+<p id="end"></p>
+<script src="app.js?v=6"></script>
+<script>
+(function () {
+  /* Les titres à essayer viennent de l'adresse, après le # : titre|artiste, séparés par des points-virgules. */
+  var SONGS = decodeURIComponent(location.hash.slice(1)).split(';').map(function (pair) {
+    var parts = pair.split('|');
+    return { title: tidy(parts[0] || ''), artist: tidy(parts[1] || '') };
+  }).filter(function (song) { return song.title && song.artist; }).slice(0, 6);
+  var out = document.getElementById('out');
+  var end = document.getElementById('end');
+
+  function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+  function ask(term) {
+    return fetch('https://itunes.apple.com/search?media=music&entity=song&limit=12&country=FR&term=' + encodeURIComponent(term), { credentials: 'omit' }).then(function (res) {
+      if (!res.ok) throw new Error('refus ' + res.status);
+      return res.json();
+    }).then(function (body) {
+      return (body && Array.isArray(body.results) ? body.results : []).map(function (r) {
+        return { title: tidy(clip(r && r.trackName, 120)), artist: tidy(clip(r && r.artistName, 120)), url: hostedAt(r && r.trackViewUrl, 'apple.com') };
+      }).filter(function (r) { return r.title && r.url; });
+    });
+  }
+
+  /* Des nombres seulement : combien de titres portent le même nom, et combien d'entre eux le même artiste. */
+  function count(rows, song) {
+    var loose = songWords(song.title, false);
+    var artist = songWords(song.artist, true);
+    var sameTitle = rows.filter(function (r) { return songWords(r.title, false) === loose; });
+    var whole = sameTitle.filter(function (r) {
+      var a = songWords(r.artist, true);
+      return a === artist || (' ' + a + ' ').indexOf(' ' + artist + ' ') >= 0 || (' ' + artist + ' ').indexOf(' ' + a + ' ') >= 0;
+    });
+    var shared = sameTitle.filter(function (r) {
+      var words = songWords(r.artist, true).split(' ');
+      return artist.split(' ').some(function (w) { return w.length > 1 && words.indexOf(w) >= 0; });
+    });
+    var first = rows.length && songWords(rows[0].title, false) === loose;
+    return rows.length + ' titres, ' + sameTitle.length + ' de même nom (le premier : ' + (first ? 'oui' : 'non') + '), dont ' + whole.length + ' du même artiste et ' + shared.length + ' avec un mot d’artiste en commun'
+      + ' ; lien direct : ' + (bestTrack(rows, song) ? 'oui' : 'NON') + ' ; identifiant dans le lien : ' + (bestTrack(rows, song) && appleTrackId(bestTrack(rows, song).url) ? 'oui' : 'non');
+  }
+
+  function one(i) {
+    if (i >= SONGS.length) { end.textContent = 'Terminé.'; return; }
+    var song = SONGS[i];
+    var li = document.createElement('li');
+    li.textContent = 'Titre ' + (i + 1) + ' : en cours…';
+    out.appendChild(li);
+    var lines = [];
+    ask(linkTerm(song)).then(function (rows) {
+      lines.push('titre et artiste → ' + count(rows, song));
+    }, function (err) {
+      lines.push('titre et artiste → ÉCHEC (' + err.message + ')');
+    }).then(function () { return wait(4000); }).then(function () {
+      return ask(tidy(String(song.title).replace(/\([^)]*\)|\[[^\]]*\]/g, ' '))).then(function (rows) {
+        lines.push('titre seul → ' + count(rows, song));
+      }, function (err) {
+        lines.push('titre seul → ÉCHEC (' + err.message + ')');
+      });
+    }).then(function () {
+      li.textContent = 'Titre ' + (i + 1) + ' : ' + lines.join(' | ');
+      return wait(4000);
+    }).then(function () { one(i + 1); });
+  }
+
+  one(0);
+})();
+</script>
+</body>
+</html>
