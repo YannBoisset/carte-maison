@@ -523,6 +523,12 @@ function linkTerm(song) {
   return tidy((title || tidy(String(song.title || ''))) + ' ' + String(song.artist || ''));
 }
 
+/* L'identifiant d'un morceau chez Apple, tel que son lien direct le porte (…?i=617154366). '' si le lien n'en a pas. */
+function appleTrackId(url) {
+  var found = /[?&]i=(\d{1,20})(?=&|#|$)/.exec(hostedAt(url, 'apple.com'));
+  return found ? found[1] : '';
+}
+
 /* Parmi des titres trouvés, celui qui est bien le morceau voulu : même artiste et même titre. S'il en existe plusieurs
    versions, celle qui porte le même nom, sinon celle dont la mention (radio edit, live, remaster…) ressemble le plus à
    celle voulue, en évitant un autre enregistrement que celui demandé. null plutôt qu'un autre morceau. */
@@ -789,7 +795,7 @@ if (typeof document !== 'undefined') (function () {
     photoBusy: false, photoError: '', photoData: '', photoSent: '', sending: false, dose: 1, shopText: '',
     gateAnswer: '', gateError: '', gateBusy: false, gateNote: '',
     signReady: false, signBusy: false, signError: '',
-    setup: null, access: null, showAnswer: false, welcome: '', found: [], finding: '', pickedArt: ''
+    setup: null, access: null, showAnswer: false, welcome: '', found: [], finding: '', pickedArt: '', sent: ''
   };
 
   var bar = h('div', { class: 'pubbar' });
@@ -3205,6 +3211,63 @@ if (typeof document !== 'undefined') (function () {
     if (!open) focusId('songs-open');
   }
 
+  /* ----- Le bouton « Ajouter » : un raccourci de l'iPhone met le morceau dans la playlist -----
+     Aucune page web ne peut ajouter un morceau à une playlist d'Apple Music ; l'app Raccourcis de l'hôte, si. Le bouton lance
+     son raccourci « Carte maison » en lui donnant l'identifiant du morceau chez Apple, lu dans son lien direct.
+     Le raccourci ne répond rien à la page : le morceau est tenu pour ajouté quand l'hôte a quitté la page juste après avoir
+     touché le bouton (Raccourcis s'est donc ouvert), puis y est revenu. C'est un réglage de l'appareil, pas de la carte. */
+  var SHORTCUT_NAME = 'Carte maison';
+  var SHORTCUT_KEY = 'carte-maison:raccourci';
+  var adding = null;
+  var fromShortcut = false;
+
+  function shortcutOn() {
+    return readKey(SHORTCUT_KEY, LOCAL) === true;
+  }
+
+  function shortcutUrl(trackId) {
+    return 'shortcuts://run-shortcut?name=' + encodeURIComponent(SHORTCUT_NAME) + '&input=text&text=' + trackId;
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!adding) return;
+    if (document.hidden) {
+      if (Date.now() - adding.at < 120000) adding.left = true;
+      else adding = null;
+      return;
+    }
+    var sent = adding;
+    adding = null;
+    if (sent.left) songSent(sent.id);
+  });
+
+  /* L'hôte touche autre chose sans avoir quitté la page : il n'a pas ouvert Raccourcis, rien n'est parti. */
+  document.addEventListener('pointerdown', function () {
+    if (adding && !adding.left && Date.now() - adding.at > 400) adding = null;
+  }, true);
+
+  /* De retour de Raccourcis : le morceau se coche, comme si l'hôte l'avait coché lui-même. */
+  function songSent(id) {
+    var song = state.songs.filter(function (g) { return g.id === id; })[0];
+    if (!song || song.done || !who.host || !spaceKey) return;
+    temp.sent = id;
+    var boxes = document.querySelectorAll('#songs-rows input[type="checkbox"]');
+    var input = Array.prototype.filter.call(boxes, function (el) { return el.getAttribute('data-song') === id; })[0];
+    if (input) {
+      /* La coche de la liste fait le travail, avec son retour en arrière si la base refuse. */
+      input.checked = true;
+      fromShortcut = true;
+      input.dispatchEvent(new Event('change'));
+      fromShortcut = false;
+      return;
+    }
+    song.done = true;
+    backend.updateSong(spaceKey, id, { done: true }).then(null, function () {
+      song.done = false;
+      temp.sent = '';
+    });
+  }
+
   function viewSongsHost() {
     var apple = applePlaylist();
     var box = h('div', { class: 'songs-host' });
@@ -3217,9 +3280,12 @@ if (typeof document !== 'undefined') (function () {
       add(box, h('p', { class: 'hint', id: 'songs-empty' }, 'Aucune proposition pour le moment. Elles arrivent ici en direct, depuis l’onglet Musique de la carte.'));
       return box;
     }
-    add(box, h('p', { class: 'hint' }, apple
-      ? 'Ouvre chaque titre dans Apple Music, ajoute-le à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'
-      : 'Ajoute chaque titre à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'));
+    var canAdd = apple && shortcutOn();
+    add(box, h('p', { class: 'hint', id: 'songs-how' }, canAdd
+      ? '« Ajouter » lance ton raccourci : le titre part dans ta playlist et se coche ici à ton retour. Tes invités le voient passer « Dans la playlist ».'
+      : apple
+        ? 'Ouvre chaque titre dans Apple Music, ajoute-le à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'
+        : 'Ajoute chaque titre à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'));
     linkShown = linkState();
     if (linkShown) {
       var again = link('Redemander maintenant', relink);
@@ -3232,6 +3298,15 @@ if (typeof document !== 'undefined') (function () {
     }
     var failed = h('p', { class: 'error', id: 'songs-error', role: 'alert' });
     failed.hidden = true;
+    /* Ce qui vient de partir par le raccourci : dit une fois, jusqu'au geste suivant. */
+    var sentNote = h('p', { class: 'hint sent-note', id: 'songs-sent', role: 'status' });
+    var sentSong = temp.sent ? state.songs.filter(function (g) { return g.id === temp.sent && g.done; })[0] : null;
+    var showSent = function (g) {
+      sentNote.textContent = g ? typo('Envoyé à ta playlist : ' + songLabel(g) + '. Si le raccourci a affiché une erreur, décoche ce titre.') : '';
+      sentNote.hidden = !g;
+    };
+    showSent(sentSong);
+    if (!sentSong) temp.sent = '';
     var fail = function (err) {
       failed.textContent = typo(saveMessage(err));
       failed.hidden = false;
@@ -3254,8 +3329,9 @@ if (typeof document !== 'undefined') (function () {
     var rows = h('ul', { class: 'rows', id: 'songs-rows' });
     state.songs.slice().sort(function (a, b) { return a.done === b.done ? newestFirst(a, b) : a.done ? 1 : -1; }).forEach(function (g, index) {
       var id = 'song-' + index;
-      var input = h('input', { type: 'checkbox', id: id });
+      var input = h('input', { type: 'checkbox', id: id, 'data-song': g.id });
       input.checked = g.done;
+      var trackId = canAdd ? appleTrackId(g.url) : '';
       var when = formatDate(g.at, { day: 'numeric', month: 'long' });
       var asking = temp.confirm === 'song:' + g.id;
       var row = h('li', { class: g.done ? 'row song have' : 'row song' },
@@ -3264,6 +3340,14 @@ if (typeof document !== 'undefined') (function () {
             h('span', { class: 'row-name' }, songLabel(g)),
             h('span', { class: 'row-sub' }, [g.name ? 'par ' + g.name : '', when, g.soiree].filter(Boolean).join(' · ')))),
         h('div', { class: 'song-actions' },
+          trackId ? h('a', {
+            class: 'btn small primary song-add', href: shortcutUrl(trackId), 'aria-label': 'Ajouter ' + songLabel(g) + ' à la playlist',
+            onclick: function () {
+              temp.sent = '';
+              showSent(null);
+              adding = { id: g.id, at: Date.now(), left: false };
+            }
+          }, 'Ajouter') : null,
           g.url ? h('a', { class: 'link', href: g.url, target: '_blank', rel: 'noopener noreferrer' }, 'Ouvrir dans Apple Music')
             : apple ? h('a', { class: 'link', href: appleSearchUrl(state.settings.playlistUrl, g), target: '_blank', rel: 'noopener noreferrer' }, 'Chercher dans Apple Music') : null,
           link(asking ? 'Confirmer la suppression' : 'Supprimer', function () {
@@ -3278,20 +3362,45 @@ if (typeof document !== 'undefined') (function () {
         row.classList.toggle('have', wanted);
         if (temp.confirm === 'songs-done') temp.confirm = '';
         failed.hidden = true;
+        if (fromShortcut) showSent(g);
+        else { temp.sent = ''; showSent(null); }
         refresh();
         backend.updateSong(spaceKey, g.id, { done: wanted }).catch(function (err) {
           g.done = !wanted;
           input.checked = !wanted;
           row.classList.toggle('have', !wanted);
+          if (temp.sent === g.id) { temp.sent = ''; showSent(null); }
           refresh();
           fail(err);
         });
       });
       add(rows, row);
     });
+    add(box, sentNote);
     add(box, rows);
     add(box, failed);
     add(box, h('div', { class: 'actions-inline' }, clear));
+    if (apple) {
+      var option = h('input', { type: 'checkbox', id: 'songs-shortcut' });
+      option.checked = shortcutOn();
+      option.addEventListener('change', function () {
+        if (option.checked) writeKey(SHORTCUT_KEY, true, LOCAL);
+        else dropKey(SHORTCUT_KEY, LOCAL);
+        renderAll();
+        focusId('songs-shortcut');
+      });
+      add(box, h('div', { class: 'shortcut-opt' },
+        h('label', { class: 'check', for: 'songs-shortcut' }, option,
+          h('span', null, 'Bouton « Ajouter » : j’ai créé le raccourci « Carte maison » sur cet appareil')),
+        h('details', { id: 'songs-shortcut-help' },
+          h('summary', null, 'Comment créer ce raccourci (iPhone, une seule fois)'),
+          h('ol', null,
+            h('li', null, 'Dans l’app Raccourcis, touche « + » et nomme le raccourci exactement « Carte maison ».'),
+            h('li', null, 'Ajoute l’action « Rechercher dans l’iTunes Store ». Dans son champ, choisis « Entrée de raccourci ». Dans ses options : Catégorie « Musique », Rechercher par « Identifiant du produit ».'),
+            h('li', null, 'Ajoute l’action « Ajouter à la playlist » et choisis ta playlist.'),
+            h('li', null, 'Ajoute l’action « Ouvrir l’app » et choisis le navigateur où tu ouvres la carte, par exemple Safari.')),
+          h('p', null, 'Ensuite, « Ajouter » ouvre Raccourcis, qui ajoute le morceau et te ramène ici. Le bouton apparaît sur les titres qui ont leur lien direct. Pour changer de playlist, change-la dans le raccourci.'))));
+    }
     refresh();
     return box;
   }

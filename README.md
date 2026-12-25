@@ -38,3 +38,14 @@ La question secrète est une porte, pas un coffre-fort : une réponse trop facil
 - cdnjs, pour le générateur de QR codes (chargé seulement quand un QR code s'affiche) ;
 - le service de recherche de Deezer (`api.deezer.com`), quand un invité cherche un morceau : le texte tapé part chez Deezer, rien d'autre ;
 - celui d'Apple (`itunes.apple.com`), une fois le morceau choisi, pour obtenir son lien direct dans Apple Music : le titre et l'artiste partent chez Apple, rien d'autre. Si Apple refuse (il limite ces demandes), le téléphone de l'hôte redemande plus tard, depuis l'espace hôte. Il sert aussi de secours à la recherche quand Deezer ne répond pas : le texte tapé part alors chez Apple.
+- l'app Raccourcis de l'appareil de l'hôte, s'il y a activé le bouton « Ajouter » des morceaux proposés : le site ouvre un lien `shortcuts://` qui lance son raccourci « Carte maison » avec l'identifiant du morceau chez Apple, et ce raccourci ajoute le morceau à sa playlist. Le réglage reste sur l'appareil, rien d'autre ne part.
+
+## Le bouton « Ajouter » (facultatif, iPhone de l'hôte)
+
+Aucune page web ne peut ajouter un morceau à une playlist d'Apple Music ; l'app Raccourcis le peut. Dans l'espace hôte, sous la liste des morceaux proposés, une case active un bouton « Ajouter » sur les titres qui ont leur lien direct. Le raccourci à créer une fois, nommé exactement « Carte maison » :
+
+1. action « Rechercher dans l'iTunes Store » : dans son champ, « Entrée de raccourci » ; Catégorie « Musique », Rechercher par « Identifiant du produit » ;
+2. action « Ajouter à la playlist » : choisir la playlist ;
+3. action « Ouvrir l'app » : choisir le navigateur où s'ouvre la carte.
+
+Le raccourci ne répond rien au site : le titre est coché quand l'hôte revient sur la page après avoir ouvert Raccourcis. Si le raccourci a affiché une erreur, il suffit de décocher le titre.
