@@ -42,10 +42,12 @@ La question secrète est une porte, pas un coffre-fort : une réponse trop facil
 
 ## Le bouton « Ajouter » (facultatif, iPhone de l'hôte)
 
-Aucune page web ne peut ajouter un morceau à une playlist d'Apple Music ; l'app Raccourcis le peut. Dans l'espace hôte, sous la liste des morceaux proposés, une case active un bouton « Ajouter » sur les titres qui ont leur lien direct. Le raccourci à créer une fois, nommé exactement « Carte maison » :
+Aucune page web ne peut ajouter un morceau à une playlist d'Apple Music ; l'app Raccourcis le peut. Dans l'espace hôte, la liste des morceaux proposés montre un bouton « Ajouter » sur les titres qui ont leur lien direct. Le raccourci à créer une fois, nommé exactement « Carte maison » :
 
 1. action « Rechercher dans l'iTunes Store » : dans son champ, « Entrée de raccourci » ; Catégorie « Musique », Rechercher par « Identifiant du produit » ;
 2. action « Ajouter à la playlist » : choisir la playlist ;
 3. action « Ouvrir l'app » : choisir le navigateur où s'ouvre la carte.
 
 Le raccourci ne répond rien au site : le titre est coché quand l'hôte revient sur la page après avoir ouvert Raccourcis. Si le raccourci a affiché une erreur, il suffit de décocher le titre.
+
+Sur un appareil d'Apple, le bouton est proposé d'emblée ; la case permet de le retirer. Il n'existe que pour les titres présents dans l'iTunes Store, le magasin où se cherchent les liens directs et où le raccourci retrouve le morceau : ce magasin ne contient pas tout Apple Music. Les autres titres s'ouvrent par « Chercher dans Apple Music » et s'ajoutent à la main.

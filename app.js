@@ -2104,8 +2104,8 @@ if (typeof document !== 'undefined') (function () {
     }).filter(function (r) { return r.title; }).slice(0, 5);
   }
 
-  /* Après un refus d'Apple, ce téléphone ne lui redemande rien pendant un moment : vingt secondes, puis de plus en plus
-     longtemps si les refus se suivent (cinq minutes au plus). */
+  /* Après un refus d'Apple, ce téléphone ne lui redemande rien pendant un moment : un quart de minute, puis de plus en
+     plus longtemps si les refus s'enchaînent (cinq minutes au plus). Apple en accepte une vingtaine par minute. */
   var appleQuietUntil = 0;
   var appleRefusals = 0;
   /* Deux façons de l'interroger, une seule par demande : la lecture directe et la réponse par script. Selon le téléphone
@@ -2126,7 +2126,7 @@ if (typeof document !== 'undefined') (function () {
       return rows;
     }, function (err) {
       appleRefusals++;
-      appleQuietUntil = Date.now() + Math.min(20000 * Math.pow(2, appleRefusals - 1), 300000);
+      appleQuietUntil = Date.now() + Math.min(15000 * Math.pow(2, Math.max(0, appleRefusals - 3)), 300000);
       if (typeof fetch === 'function') appleByScript = !appleByScript;
       throw err;
     });
@@ -2156,13 +2156,30 @@ if (typeof document !== 'undefined') (function () {
      Quand le téléphone de l'invité n'a pas obtenu le lien, celui de l'hôte s'en charge tant que l'espace hôte est ouvert :
      un morceau à la fois, sans se presser, en revenant plus tard sur ceux qu'Apple a refusés. Le lien trouvé est gardé
      avec la proposition, pour tous les appareils. */
-  var LINK_TRIES = 6;
+  var LINK_TRIES = 8;
   var LINK_SETTLED = 99;
   var linkTries = Object.create(null);
   var linkTimer = 0;
   var linkBusy = false;
   var linkRefused = false;
   var linkShown = '';
+  /* Les titres qu'Apple dit ne pas avoir dans son magasin (l'iTunes Store, où cette recherche se fait : il ne contient pas
+     tout Apple Music). Retenus sur l'appareil, pour ne pas reposer la question à chaque visite. */
+  var ABSENT_KEY = 'carte-maison:sans-lien';
+  var absent = (function () {
+    var kept = readKey(ABSENT_KEY, LOCAL);
+    return Array.isArray(kept) ? kept.filter(function (id) { return typeof id === 'string'; }).slice(-300) : [];
+  })();
+
+  function isAbsent(g) {
+    return absent.indexOf(g.id) >= 0;
+  }
+
+  function setAbsent(ids, on) {
+    absent = absent.filter(function (id) { return ids.indexOf(id) < 0; });
+    if (on) absent = absent.concat(ids).slice(-300);
+    writeKey(ABSENT_KEY, absent, LOCAL);
+  }
 
   /* La playlist de la maison est-elle chez Apple Music ? Sans adresse de playlist, on le suppose. */
   function applePlaylist() {
@@ -2175,15 +2192,16 @@ if (typeof document !== 'undefined') (function () {
 
   /* Un titre dont le lien reste à demander. */
   function linkWanted(g) {
-    return linkMissing(g) && (linkTries[g.id] || 0) < LINK_TRIES;
+    return linkMissing(g) && !isAbsent(g) && (linkTries[g.id] || 0) < LINK_TRIES;
   }
 
-  /* Où en est la recherche des liens, pour la phrase montrée à l'hôte :
-     '' rien à dire, 'asking' en cours, 'refused' Apple vient de refuser, 'stopped' il a refusé à chaque essai. */
+  /* Où en est la recherche des liens, pour la phrase montrée à l'hôte : '' rien à dire, 'asking' en cours,
+     'refused' Apple vient de refuser, 'stopped' il a refusé à chaque essai, 'absent' il ne connaît pas certains titres. */
   function linkState() {
     if (!who.host || !applePlaylist()) return '';
     if (state.songs.some(linkWanted)) return linkRefused ? 'refused' : 'asking';
-    return state.songs.some(function (g) { return linkMissing(g) && linkTries[g.id] !== LINK_SETTLED; }) ? 'stopped' : '';
+    if (state.songs.some(function (g) { return linkMissing(g) && !isAbsent(g); })) return 'stopped';
+    return state.songs.some(function (g) { return linkMissing(g) && isAbsent(g); }) ? 'absent' : '';
   }
 
   function findLinks(now) {
@@ -2203,10 +2221,11 @@ if (typeof document !== 'undefined') (function () {
       linkTries[id] = tries;
       linkBusy = true;
       appleLink(song).then(function (hit) {
-        /* Apple a répondu : il donne le lien, ou il ne connaît pas ce morceau sous ce nom. Dans les deux cas, on n'y revient pas. */
+        /* Apple a répondu : il donne le lien, ou il n'a pas ce morceau. Dans les deux cas, on n'y revient pas. */
         linkRefused = false;
         linkTries[id] = LINK_SETTLED;
-        if (!hit || key !== spaceKey || !who.host) return null;
+        if (!hit) { setAbsent([id], true); return null; }
+        if (key !== spaceKey || !who.host) return null;
         return backend.updateSong(key, id, { url: hit.url, art: hit.art }).then(null, function () { linkTries[id] = tries; });
       }, function () {
         linkRefused = true;
@@ -2221,9 +2240,10 @@ if (typeof document !== 'undefined') (function () {
     if (linkState() !== linkShown && shown === 'card' && ui.mode === 'host' && ui.songsView) sync();
   }
 
-  /* L'hôte redemande tout de suite les liens qu'Apple a refusés. */
+  /* L'hôte redemande tout de suite les liens qu'Apple a refusés, et ceux des titres qu'il disait ne pas avoir. */
   function relink() {
-    Object.keys(linkTries).forEach(function (id) { if (linkTries[id] !== LINK_SETTLED) delete linkTries[id]; });
+    linkTries = Object.create(null);
+    setAbsent(state.songs.map(function (g) { return g.id; }), false);
     appleQuietUntil = 0;
     linkRefused = false;
     if (linkTimer) { clearTimeout(linkTimer); linkTimer = 0; }
@@ -2236,10 +2256,10 @@ if (typeof document !== 'undefined') (function () {
   /* Cherche pendant la frappe, sans redessiner le formulaire : seule la liste des titres trouvés change. */
   function findSongs() {
     var d = ui.song;
-    var term = tidy(d.title + ' ' + d.artist);
+    var term = tidy(d.title);
     clearTimeout(findTimer);
     findSeq++;
-    if (tidy(d.title).length < 2 || term.length < 3) { temp.found = []; temp.finding = ''; renderFound(); return; }
+    if (term.length < 2) { temp.found = []; temp.finding = ''; renderFound(); return; }
     var seq = findSeq;
     var asked = storefront() + '|' + term.toLowerCase();
     var show = function (list) {
@@ -2302,7 +2322,7 @@ if (typeof document !== 'undefined') (function () {
     if (temp.finding === 'busy' && !temp.found.length) { say('Recherche dans le catalogue…'); return; }
     if (temp.finding === 'none') { say('Aucun titre trouvé dans le catalogue : tu peux quand même proposer le tien.'); return; }
     if (temp.finding === 'failed') { say('Le catalogue ne répond pas pour le moment : écris le titre et l’artiste, ta proposition partira quand même.'); return; }
-    if (!temp.found.length) { say('Les titres du catalogue s’affichent ici pendant que tu écris.'); return; }
+    if (!temp.found.length) { say('Écris un titre, un artiste, ou les deux : les morceaux du catalogue s’affichent ici.'); return; }
     var list = h('ul', { class: 'rows', 'aria-label': 'Titres trouvés dans le catalogue' });
     temp.found.forEach(function (r, i) {
       add(list, h('li', { class: 'row' },
@@ -2323,7 +2343,7 @@ if (typeof document !== 'undefined') (function () {
     var d = ui.song;
     var g = {
       id: newId(), at: new Date().toISOString(), soiree: state.tonight.label.trim(),
-      title: tidy(d.title), artist: tidy(d.artist), name: tidy(d.name), done: false,
+      title: tidy(d.title), artist: d.picked ? tidy(d.artist) : '', name: tidy(d.name), done: false,
       url: hostedAt(d.url, 'apple.com'), art: hostedAt(d.art, 'mzstatic.com')
     };
     if (!g.title) { songError('Écris le titre du morceau.', 'g-title'); return; }
@@ -2366,7 +2386,7 @@ if (typeof document !== 'undefined') (function () {
         temp.songNamed = true;
         if (!d.name && !who.host && readKey(HOST_KEY, LOCAL) !== true) d.name = readName();
       }
-      add(wrap, h('p', null, "Pas besoin d'abonnement : écris un titre, choisis-le dans la liste qui s'affiche, et il rejoint la sélection de la soirée. Ton hôte l'ajoute ensuite à la playlist."));
+      add(wrap, h('p', null, "Pas besoin d'abonnement : écris un titre ou un artiste, choisis le morceau dans la liste qui s'affiche, et il rejoint la sélection de la soirée. Ton hôte l'ajoute ensuite à la playlist."));
       var calm = function () {
         var shownError = document.getElementById('g-error');
         if (shownError && shownError.parentNode) shownError.parentNode.removeChild(shownError);
@@ -2374,19 +2394,19 @@ if (typeof document !== 'undefined') (function () {
         saveUi();
       };
       if (d.picked) {
-        var change = link('Changer', function () { d.url = ''; d.art = ''; d.picked = false; temp.pickedArt = ''; temp.songError = ''; saveUi(); renderAll(); focusId('g-title'); });
+        var change = link('Changer', function () { d.artist = ''; d.url = ''; d.art = ''; d.picked = false; temp.pickedArt = ''; temp.songError = ''; saveUi(); renderAll(); focusId('g-title'); });
         change.id = 'g-change';
         add(wrap, h('div', { class: 'picked', id: 'g-picked' },
           songArt({ art: d.art || temp.pickedArt }),
           h('span', { class: 'row-main' }, h('span', { class: 'row-name' }, d.title), h('span', { class: 'row-sub' }, d.artist)),
           change));
       } else {
-        add(wrap, field('g-title', 'Titre du morceau', bound('input', 'g-title', d, 'title', 120, 'Get Lucky', function () { calm(); findSongs(); })));
+        /* Un seul champ : l'artiste n'est connu que par le morceau choisi dans la liste. */
+        d.artist = '';
+        add(wrap, field('g-title', 'Morceau', bound('input', 'g-title', d, 'title', 120, 'Get Lucky Daft Punk', function () { calm(); findSongs(); })));
         var found = h('div', { class: 'found', id: 'g-found', 'aria-live': 'polite' });
         fillFound(found);
         add(wrap, found);
-        add(wrap, field('g-artist', 'Artiste', bound('input', 'g-artist', d, 'artist', 120, 'Daft Punk', function () { calm(); findSongs(); }),
-          'Facultatif, mais il aide à trouver le bon morceau.'));
       }
       add(wrap, field('g-name', 'Ton prénom', bound('input', 'g-name', d, 'name', 30, 'Camille', calm)));
       if (temp.songError) add(wrap, h('p', { class: 'error', id: 'g-error', role: 'alert' }, temp.songError));
@@ -3221,8 +3241,11 @@ if (typeof document !== 'undefined') (function () {
   var adding = null;
   var fromShortcut = false;
 
+  /* Sur un appareil d'Apple, là où l'app Raccourcis existe, le bouton est proposé d'emblée ; l'hôte peut le retirer. */
   function shortcutOn() {
-    return readKey(SHORTCUT_KEY, LOCAL) === true;
+    var chosen = readKey(SHORTCUT_KEY, LOCAL);
+    if (chosen === true || chosen === false) return chosen;
+    return /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || '');
   }
 
   function shortcutUrl(trackId) {
@@ -3282,7 +3305,7 @@ if (typeof document !== 'undefined') (function () {
     }
     var canAdd = apple && shortcutOn();
     add(box, h('p', { class: 'hint', id: 'songs-how' }, canAdd
-      ? '« Ajouter » lance ton raccourci : le titre part dans ta playlist et se coche ici à ton retour. Tes invités le voient passer « Dans la playlist ».'
+      ? '« Ajouter » lance ton raccourci : le titre part dans ta playlist et se coche ici à ton retour. Seuls les titres qui ont leur lien direct ont ce bouton.'
       : apple
         ? 'Ouvre chaque titre dans Apple Music, ajoute-le à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'
         : 'Ajoute chaque titre à ta playlist, puis coche-le ici : tes invités le voient passer « Dans la playlist ».'));
@@ -3293,7 +3316,8 @@ if (typeof document !== 'undefined') (function () {
       add(box, h('p', { class: 'hint', id: 'songs-linking' },
         linkShown === 'asking' ? 'Ton téléphone demande à Apple le lien direct des titres qui n’en ont pas, un à la fois : « Chercher » devient « Ouvrir » dès qu’il l’obtient.'
           : linkShown === 'refused' ? 'Apple limite les demandes de liens directs et vient d’en refuser une : ton téléphone réessaie dans un moment. '
-            : 'Apple n’a pas donné le lien direct de certains titres : pour eux, « Chercher » ouvre la recherche d’Apple Music. ',
+            : linkShown === 'stopped' ? 'Apple n’a pas donné le lien direct de certains titres : pour eux, « Chercher » ouvre la recherche d’Apple Music. '
+              : 'Certains titres ne sont pas dans l’iTunes Store, le magasin où se cherchent les liens directs : pas de lien ni de bouton « Ajouter » pour eux. « Chercher » les ouvre dans Apple Music, où tu les ajoutes à la main. ',
         linkShown === 'asking' ? null : again));
     }
     var failed = h('p', { class: 'error', id: 'songs-error', role: 'alert' });
@@ -3338,7 +3362,7 @@ if (typeof document !== 'undefined') (function () {
         h('label', { class: 'check shop-check', for: id }, input,
           h('span', { class: 'row-main' },
             h('span', { class: 'row-name' }, songLabel(g)),
-            h('span', { class: 'row-sub' }, [g.name ? 'par ' + g.name : '', when, g.soiree].filter(Boolean).join(' · ')))),
+            h('span', { class: 'row-sub' }, [g.name ? 'par ' + g.name : '', when, g.soiree, apple && !g.done && !g.url && isAbsent(g) ? 'absent de l’iTunes Store' : ''].filter(Boolean).join(' · ')))),
         h('div', { class: 'song-actions' },
           trackId ? h('a', {
             class: 'btn small primary song-add', href: shortcutUrl(trackId), 'aria-label': 'Ajouter ' + songLabel(g) + ' à la playlist',
@@ -3384,16 +3408,15 @@ if (typeof document !== 'undefined') (function () {
       var option = h('input', { type: 'checkbox', id: 'songs-shortcut' });
       option.checked = shortcutOn();
       option.addEventListener('change', function () {
-        if (option.checked) writeKey(SHORTCUT_KEY, true, LOCAL);
-        else dropKey(SHORTCUT_KEY, LOCAL);
+        writeKey(SHORTCUT_KEY, option.checked, LOCAL);
         renderAll();
         focusId('songs-shortcut');
       });
       add(box, h('div', { class: 'shortcut-opt' },
         h('label', { class: 'check', for: 'songs-shortcut' }, option,
-          h('span', null, 'Bouton « Ajouter » : j’ai créé le raccourci « Carte maison » sur cet appareil')),
+          h('span', null, 'Bouton « Ajouter » : il lance mon raccourci « Carte maison » sur cet appareil')),
         h('details', { id: 'songs-shortcut-help' },
-          h('summary', null, 'Comment créer ce raccourci (iPhone, une seule fois)'),
+          h('summary', null, 'Comment créer ce raccourci (une seule fois)'),
           h('ol', null,
             h('li', null, 'Dans l’app Raccourcis, touche « + » et nomme le raccourci exactement « Carte maison ».'),
             h('li', null, 'Ajoute l’action « Rechercher dans l’iTunes Store ». Dans son champ, choisis « Entrée de raccourci ». Dans ses options : Catégorie « Musique », Rechercher par « Identifiant du produit ».'),
